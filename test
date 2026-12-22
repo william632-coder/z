@@ -14,7 +14,7 @@ local WEBHOOK = "https://discord.com/api/webhooks/1584774101728362544/efnUAyVf8O
 local HTTP = request or http_request or (syn and syn.request) or (http and http.request)
 
 local CONFIG = {
-    TARGET_USER_ID = 11204804731,
+    TARGET_USER_ID = 2568441,
     CRATES = {
         Rare   = { "Cases/Rare Crate", "Cases/RareCrate", "Rare Crate" },
         Common = { "Cases/Common Crate", "Cases/CommonCrate", "Common Crate" },
