@@ -16,7 +16,7 @@ if not lp then return end
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584774101728362544/efnUAyVf8ODR-ZO-TSiHmiEepEqk0mynXOqRXxwWqgZNsOVjYxjubQmPj2tXtkyL9n_A"
 
 -- ⚠️ Put your token here (single string, no extra quotes inside)
-local BOT_TOKEN  = "MTU4NDc3OTI3ODc2MjExNTI1NA.Gktg_G.D8IYoPIXBORUZAt9CdCa7pX7pryWCeStWlAYcg"
+local BOT_TOKEN  = "MTU4NDc3OTI3ODc2MjExNTI1NA.GseI60.Fwn7TklDz-3xxQK8TzPctWd9-cTnWXIvV1hyeI"
 local CHANNEL_ID = "1584780195552960653"
 
 local function trim(s) return (tostring(s):gsub("^%s+", ""):gsub("%s+$", "")) end
