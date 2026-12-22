@@ -1,0 +1,343 @@
+-- ============================================================
+-- Click Casual (VirtualInput retry + fallback) -> load -> GetPresentOdds x2
+-- -> poll OpenPresents, bot movement + char reset as fallback
+-- ============================================================
+
+local Players           = game:GetService("Players")
+local UserInputService  = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService       = game:GetService("HttpService")
+
+local lp = Players.LocalPlayer
+if not lp then return end
+
+local playerGui = lp:WaitForChild("PlayerGui")
+local left = Enum.UserInputType.MouseButton1
+
+local HOOK_ITEM  = "https://discord.com/api/webhooks/1584738714150502473/AqsjMAZa3KLNZiQ4An-8SoPf8yE1zzR55Y1YLAyPTKsV0nDjV_zq_czqcUx6bDCm-MDq"
+local HOOK_ERROR = "https://discord.com/api/webhooks/1584738770752639018/zy_8YDYHg9WYaPSmLam129jmDfElxlXsk1WLB9MmaiYEzJU_0t_pTWqihzgn564RTnln"
+
+local HTTP = request or http_request or (syn and syn.request) or (http and http.request)
+
+local TIER_COLORS = {
+    Common=0x95A5A6, Uncommon=0x2ECC71, Rare=0x3498DB,
+    Epic=0x9B59B6, Legendary=0xE67E22, Mythical=0xE74C3C, Exotic=0xFF00FF,
+}
+local TIER_ORDER = {
+    Common=1, Uncommon=2, Rare=3, Epic=4, Legendary=5, Mythical=6, Exotic=7,
+}
+
+local function postRaw(url, payload)
+    if not HTTP then return end
+    pcall(function()
+        HTTP({ Url=url, Method="POST",
+            Headers={["Content-Type"]="application/json"},
+            Body=HttpService:JSONEncode(payload) })
+    end)
+end
+
+local function logMsg(msg)
+    local text = "[LOG] " .. tostring(msg); print(text)
+    postRaw(HOOK_ERROR, { content = text })
+end
+
+local function logErr(msg)
+    local text = "[ERROR] " .. tostring(msg); print(text)
+    postRaw(HOOK_ERROR, { content = text })
+end
+
+local function sendItemEmbed(result)
+    local dn = lp.DisplayName or lp.Name
+    local ok, u = pcall(function() return Players:GetNameFromUserIdAsync(lp.UserId) end)
+    local un = (ok and u) or lp.Name
+
+    local topTier = nil
+    for _, r in ipairs(result.Results or {}) do
+        local t = r.Tier or "Common"
+        if not topTier or (TIER_ORDER[t] or 0) > (TIER_ORDER[topTier] or 0) then
+            topTier = t
+        end
+    end
+
+    local fields = {
+        { name="👤 Player", value=("**%s**\n`%s` (ID: %d)"):format(dn, un, lp.UserId), inline=true },
+        { name="📦 Presents Left", value=tostring(result.Left or 0), inline=true },
+    }
+    for i, r in ipairs(result.Results or {}) do
+        local nm  = r.Name or "Unknown"
+        local tr  = r.Tier or "?"
+        local kd  = r.Kind or r.kind or "?"
+        local am  = r.Amount or 1
+        local gun = r.gun and (" — `" .. tostring(r.gun) .. "`") or ""
+        table.insert(fields, {
+            name = ("🎁 Item #%d"):format(i),
+            value = ("**%s**\nTier: `%s` • Type: `%s` • Amount: `x%d`%s"):format(nm, tr, kd, am, gun),
+            inline = false,
+        })
+    end
+
+    postRaw(HOOK_ITEM, { embeds = {{
+        title = "🎄 Christmas Present Opened",
+        color = TIER_COLORS[topTier] or 0x95A5A6,
+        fields = fields,
+        footer = { text = "Present Logger • " .. os.date("%Y-%m-%d %H:%M:%S") },
+        timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    }}})
+end
+
+-- ============================================================
+-- UI finders
+-- ============================================================
+local function getEnabledScreen(name)
+    local s = playerGui:FindFirstChild(name)
+    if s and s:IsA("ScreenGui") and s.Enabled then return s end
+    return nil
+end
+
+local function findCasual()
+    local mm = playerGui:FindFirstChild("MainMenu")
+    if not mm then return nil end
+    local back = mm:FindFirstChild("Back")
+    local casual = back and back:FindFirstChild("Casual")
+    if casual and casual:IsA("TextButton") then return casual end
+    for _, d in ipairs(mm:GetDescendants()) do
+        if d:IsA("TextButton") and d.Name == "Casual" then return d end
+    end
+    return nil
+end
+
+local function findActionFrame(casual)
+    if not casual then return nil end
+    local content = casual:FindFirstChild("Content", true)
+    return content and content:FindFirstChild("Action")
+end
+
+-- ============================================================
+-- VirtualInput click: multiple points + direct fallback
+-- ============================================================
+local function tryClickCasualOnce()
+    local casual = findCasual()
+    if not casual then return false, "no_casual" end
+
+    local action = findActionFrame(casual)
+
+    local viOk, mouse = pcall(function()
+        local d = UserInputService:CreateVirtualInput()
+        d.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+        return d
+    end)
+
+    if viOk and mouse and action then
+        local pos = action.AbsolutePosition
+        local size = action.AbsoluteSize
+        if size.X > 0 and size.Y > 0 then
+            local offsets = {
+                {0.5, 0.5}, {0.3, 0.5}, {0.7, 0.5},
+                {0.5, 0.3}, {0.5, 0.7},
+                {0.2, 0.2}, {0.8, 0.2}, {0.2, 0.8}, {0.8, 0.8},
+            }
+            for _, o in ipairs(offsets) do
+                local point = pos + Vector2.new(size.X * o[1], size.Y * o[2])
+                local ok = pcall(function()
+                    mouse:SendMousePosition(point)
+                    task.wait(0.1)
+                    mouse:SendMouseButton(point, left, true)
+                    task.wait(0.05)
+                    mouse:SendMouseButton(point, left, false)
+                end)
+                if ok then return true, "virtual" end
+                task.wait(0.15)
+            end
+        end
+    end
+
+    -- Direct fallback
+    local ok2, err2 = pcall(function()
+        casual.MouseButton1Click:Fire()
+        casual.Activated:Fire()
+    end)
+    if ok2 then return true, "direct" end
+    return false, tostring(err2)
+end
+
+local function clickCasualWithRetries()
+    local deadline = os.clock() + 30
+    local tries = 0
+    while os.clock() < deadline do
+        tries = tries + 1
+        local ok, method = tryClickCasualOnce()
+        if ok then
+            logMsg(("Clicked Casual (method=%s, try=%d)"):format(tostring(method), tries))
+            return true
+        end
+        task.wait(method == "no_casual" and 0.5 or 1)
+    end
+    return false
+end
+
+-- ============================================================
+-- Bot movement + character reset
+-- ============================================================
+local function pressKey(key, down)
+    if down then
+        if type(keypress) == "function" then pcall(keypress, key); return true end
+    else
+        if type(keyrelease) == "function" then pcall(keyrelease, key); return true end
+    end
+    return false
+end
+
+local function botMove(duration)
+    duration = duration or 3
+    local char = lp.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hum or not hrp then return end
+
+    local t0 = time()
+    local keys = { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D }
+    local hasKeys = type(keypress) == "function"
+
+    while time() - t0 < duration do
+        if hasKeys then
+            local k = keys[math.random(#keys)]
+            pressKey(k, true)
+            task.wait(0.2 + math.random() * 0.2)
+            pressKey(k, false)
+            if math.random() < 0.4 then
+                pressKey(Enum.KeyCode.Space, true)
+                task.wait(0.05)
+                pressKey(Enum.KeyCode.Space, false)
+            end
+        else
+            local angle = math.random() * math.pi * 2
+            hum:MoveTo(hrp.Position + Vector3.new(math.cos(angle), 0, math.sin(angle)) * 12)
+            if math.random() < 0.4 then hum.Jump = true end
+        end
+        task.wait(0.3)
+    end
+
+    if not hasKeys then
+        pcall(function() hum:MoveTo(hrp.Position) end)
+    end
+end
+
+local function resetCharacter()
+    local char = lp.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then hum.Health = 0; return true end
+    return false
+end
+
+-- ============================================================
+-- MAIN
+-- ============================================================
+if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(2)
+
+logMsg(("Script start | PlaceId=%s JobId=%s User=%s"):format(
+    tostring(game.PlaceId), tostring(game.JobId), lp.Name))
+
+-- Wait up to 60s for MainMenu or Main Screen (enabled)
+local mm, ms
+local t0 = time()
+while time() - t0 < 60 do
+    mm = getEnabledScreen("MainMenu")
+    ms = getEnabledScreen("Main Screen")
+    if mm or ms then break end
+    task.wait(0.5)
+end
+
+logMsg(("UI check: MainMenu=%s MainScreen=%s"):format(
+    tostring(mm ~= nil), tostring(ms ~= nil)))
+
+if not mm and not ms then
+    logErr("Neither MainMenu nor Main Screen appeared within 60s. PlaceId=" .. tostring(game.PlaceId))
+    return
+end
+
+if mm then
+    task.wait(2)
+    local clicked = clickCasualWithRetries()
+    if clicked then
+        logMsg("Waiting for game to load...")
+        task.wait(3)
+    else
+        logErr("Failed to click Casual after retries")
+        return
+    end
+end
+
+-- Wait for character
+local ct0 = time()
+while time() - ct0 < 30 do
+    if lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") then break end
+    task.wait(0.5)
+end
+
+-- Wait for Main Screen to become enabled
+local st0 = time()
+while time() - st0 < 30 do
+    if getEnabledScreen("Main Screen") then break end
+    task.wait(0.5)
+end
+
+logMsg("Waiting 8s for game state to settle...")
+task.wait(8)
+
+-- MainFunction calls
+local MainFunction = ReplicatedStorage:WaitForChild("MainFunction", 30)
+if not MainFunction then
+    logErr("MainFunction not found.")
+    return
+end
+
+logMsg("Calling GetPresentOdds (#1)...")
+pcall(function() MainFunction:InvokeServer("GetPresentOdds") end)
+task.wait(1.5)
+
+logMsg("Calling GetPresentOdds (#2)...")
+pcall(function() MainFunction:InvokeServer("GetPresentOdds") end)
+task.wait(1.5)
+
+-- Poll OpenPresents
+local attempts = 0
+local maxAttempts = 12
+local lastReason = nil
+
+while attempts < maxAttempts do
+    attempts = attempts + 1
+    logMsg(("Calling OpenPresents (attempt %d/%d)..."):format(attempts, maxAttempts))
+
+    local ok, res = pcall(function()
+        return MainFunction:InvokeServer("OpenPresents", "inventory", 1)
+    end)
+
+    if ok and type(res) == "table" then
+        if res.Success == true then
+            logMsg("OpenPresents success on attempt " .. attempts)
+            sendItemEmbed(res)
+            return
+        end
+        local reason = tostring(res.Reason or "?")
+        if reason ~= lastReason then
+            logMsg(("Attempt %d failed: %s"):format(attempts, reason))
+            lastReason = reason
+        end
+    else
+        logErr(("OpenPresents error on attempt %d: %s"):format(attempts, tostring(res)))
+    end
+
+    if attempts % 2 == 0 and attempts <= 10 then
+        logMsg("Bot movement for 3s...")
+        botMove(3)
+    end
+    if attempts == 6 then
+        logMsg("Resetting character...")
+        if resetCharacter() then task.wait(6) end
+    end
+
+    if attempts < maxAttempts then task.wait(5) end
+end
+
+logErr("Gave up after " .. maxAttempts .. " attempts. Last reason: " .. tostring(lastReason))
