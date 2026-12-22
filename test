@@ -1,9 +1,25 @@
--- LocalScript in StarterPlayer > StarterPlayerScripts
-local player = game:GetService("Players").LocalPlayer
+--[[
+	Position Reader (Exploit Version)
+	- Click "Get" to capture your current position
+	- Click "Copy" (or click the text box) to copy the Vector3
+	- Drag the top-left area of the panel to move it around
+	- Auto-copies to clipboard if the executor supports setclipboard
+]]
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local UserInputService = game:GetService("UserInputService")
+
+-- Clean up any previous instance
+local guiParent = LocalPlayer:WaitForChild("PlayerGui")
+local existing = guiParent:FindFirstChild("PositionReader")
+if existing then existing:Destroy() end
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "PositionReader"
 gui.ResetOnSpawn = false
 gui.AutoLocalize = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
 local function roundCorners(parent, radius)
 	local corner = Instance.new("UICorner")
@@ -15,14 +31,12 @@ local panel = Instance.new("Frame")
 panel.Name = "Panel"
 panel.AnchorPoint = Vector2.new(0, 0.5)
 panel.Position = UDim2.new(0, 12, 0.5, 0)
-panel.Size = UDim2.new(1, -24, 0, 154)
+panel.Size = UDim2.fromOffset(320, 170)
 panel.BackgroundColor3 = Color3.fromRGB(22, 28, 40)
+panel.BorderSizePixel = 0
+panel.Active = true
 panel.Parent = gui
 roundCorners(panel, 14)
-
-local limit = Instance.new("UISizeConstraint")
-limit.MaxSize = Vector2.new(330, 154)
-limit.Parent = panel
 
 local white = Color3.fromRGB(242, 246, 255)
 local muted = Color3.fromRGB(172, 187, 209)
@@ -87,9 +101,63 @@ result.ClearTextOnFocus = false
 result.Parent = panel
 roundCorners(result, 8)
 
+-- Copy button
+local copy = Instance.new("TextButton")
+copy.Name = "Copy"
+copy.Text = "Copy"
+copy.Font = Enum.Font.GothamBold
+copy.TextSize = 13
+copy.BackgroundColor3 = Color3.fromRGB(40, 52, 74)
+copy.TextColor3 = white
+copy.Position = UDim2.new(1, -90, 0, 60)
+copy.Size = UDim2.fromOffset(78, 30)
+copy.Parent = panel
+roundCorners(copy, 8)
+
+-- Drag handle covering the header area (left of the Get button)
+local dragHandle = Instance.new("Frame")
+dragHandle.Name = "DragHandle"
+dragHandle.BackgroundTransparency = 1
+dragHandle.Size = UDim2.new(1, -100, 0, 56)
+dragHandle.Position = UDim2.fromOffset(0, 0)
+dragHandle.Active = true
+dragHandle.ZIndex = 10
+dragHandle.Parent = panel
+
+local dragging = false
+local dragStart, startPos
+dragHandle.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = panel.Position
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		panel.Position = UDim2.new(
+			startPos.X.Scale, startPos.X.Offset + delta.X,
+			startPos.Y.Scale, startPos.Y.Offset + delta.Y
+		)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
 -- Select the code for copying. Discard accidental edits when focus leaves.
 local snapshot = ""
 local captures = 0
+local lastYawDeg = 0
+
 result.Focused:Connect(function()
 	task.defer(function()
 		if result:IsFocused() and snapshot ~= "" then
@@ -98,13 +166,48 @@ result.Focused:Connect(function()
 		end
 	end)
 end)
+
 result.FocusLost:Connect(function()
 	result.Text = snapshot
 end)
 
+local function clipCopy(text)
+	if type(setclipboard) == "function" then
+		pcall(setclipboard, text)
+		return true
+	elseif type(toclipboard) == "function" then
+		pcall(toclipboard, text)
+		return true
+	end
+	return false
+end
+
+local function refreshStatus()
+	status.Text = string.format("Yaw %.1f°   /   #%d", lastYawDeg, captures)
+end
+
+copy.Activated:Connect(function()
+	if snapshot == "" then
+		status.Text = "Nothing to copy yet"
+		return
+	end
+	if clipCopy(snapshot) then
+		status.Text = "Copied!"
+		task.delay(1.2, refreshStatus)
+	else
+		-- Fallback: focus the textbox and select all so Ctrl+C works
+		result:CaptureFocus()
+		task.defer(function()
+			result.CursorPosition = #snapshot + 1
+			result.SelectionStart = 1
+		end)
+		status.Text = "Press Ctrl+C to copy"
+	end
+end)
+
 get.Activated:Connect(function()
 	-- Look up the current character every time, including after a respawn.
-	local character = player.Character
+	local character = LocalPlayer.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root or not root:IsA("BasePart") then
 		status.Text = "Spawning... try again"
@@ -120,10 +223,20 @@ get.Activated:Connect(function()
 	end
 	snapshot = "Vector3.new(" .. table.concat(coordinates, ", ") .. ")"
 	result.Text = snapshot
-	result.TextSize = math.clamp(math.floor((result.AbsoluteSize.X - 12) * 1.8 / #snapshot), 10, 14)
+	result.TextSize = math.clamp(
+		math.floor((result.AbsoluteSize.X - 12) * 1.8 / #snapshot), 10, 14
+	)
 	local _, yaw = cf:ToOrientation()
+	lastYawDeg = math.deg(yaw)
 	captures += 1
-	status.Text = string.format("Yaw %.1f°   /   #%d", math.deg(yaw), captures)
+
+	-- Auto-copy to clipboard if the executor supports it
+	if clipCopy(snapshot) then
+		status.Text = string.format("Copied! Yaw %.1f°   /   #%d", lastYawDeg, captures)
+		task.delay(1.2, refreshStatus)
+	else
+		refreshStatus()
+	end
 
 	-- Print a reusable full transform as well as the position.
 	local components = {}
@@ -134,4 +247,4 @@ get.Activated:Connect(function()
 	print("CFrame.new(" .. table.concat(components, ", ") .. ")")
 end)
 
-gui.Parent = player:WaitForChild("PlayerGui")
+gui.Parent = guiParent
