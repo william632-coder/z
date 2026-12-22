@@ -1,5 +1,5 @@
 -- ============================================================
--- Discord-Controlled Crate Gifter (no Roblox GUI)
+-- Discord-Controlled Crate Gifter
 -- Controls channel: 1584780195552960653
 -- Commands: !target <id> !rare !common !gift !auto <n> !stop !claim !state !panel
 -- Emergency local stop: End key
@@ -17,13 +17,18 @@ local WEBHOOK_URL = "https://discord.com/api/webhooks/1584774101728362544/efnUAy
 
 -- ============================================================
 -- Discord Bot Config
--- ⚠️ Regenerate this token in the Discord Developer Portal since it was shared
--- Requires: Message Content Intent + View Channel + Read Message History
+-- ⚠️ If this token was leaked, regenerate it in Developer Portal
+-- Needs: Message Content Intent + View Channel + Read Message History
 -- ============================================================
-local BOT_TOKEN  = "MTU4NDc3OTI3ODc2MjExNTI1NA.GaaxeM.XRmbK7-iqoEKk_I4GMun2kBdQfyN58mYfwL8x8"
-local CHANNEL_ID = "1584780195552960653"
+local BOT_TOKEN  = [[MTU4NDc3OTI3ODc2MjExNTI1NA.GaaxeM.XRmbK7-iqoEKk_I4GMun2kBdQfyN58mYfwL8x8]]
+local CHANNEL_ID = [[1584780195552960653]]
 
--- Optional: restrict who can control (Discord user IDs). Empty = anyone in channel.
+local function trim(s)
+    return (tostring(s):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+BOT_TOKEN = trim(BOT_TOKEN)
+CHANNEL_ID = trim(CHANNEL_ID)
+
 local ALLOWED_USER_IDS = {}
 
 local CONFIG = {
@@ -64,20 +69,19 @@ local function httpReq(opts)
     local ok, resp = pcall(function() return HTTP(opts) end)
     if not ok or not resp then return nil, 0 end
     local code = resp.StatusCode or resp.Status or resp.status or resp.statusCode or 0
-    local body = resp.Body or resp.body
-    return body, code
+    local body = resp.Body or resp.body or ""
+    return tostring(body), code
 end
 
 local function discordGet(path, token)
-    local body, code = httpReq({
+    return httpReq({
         Url = "https://discord.com/api/v10" .. path,
         Method = "GET",
         Headers = {
-            ["Authorization"] = token and ("Bot " .. token) or "",
+            ["Authorization"] = "Bot " .. token,
             ["Content-Type"] = "application/json",
         },
     })
-    return body, code
 end
 
 local lastHookTime = 0
@@ -102,17 +106,12 @@ local function sendWebhook(payload, force)
     end)
 end
 
--- ============================================================
--- Snowflake compare
--- ============================================================
 local function snowflakeOlder(a, b)
     a, b = tostring(a), tostring(b)
     if #a ~= #b then return #a < #b end
     return a < b
 end
-local function snowflakeNewer(a, b)
-    return snowflakeOlder(b, a)
-end
+local function snowflakeNewer(a, b) return snowflakeOlder(b, a) end
 
 -- ============================================================
 -- Remotes / state
@@ -154,7 +153,6 @@ local function summarizeState(state)
     scan(state, "", 0)
     local joined = table.concat(found, ", ")
     if #joined > 900 then joined = joined:sub(1, 900) .. "..." end
-
     local hasRoom = true
     local lj = joined:lower()
     if lj:find("full=true") or lj:find("canfit=false") or lj:find("room=0") or lj:find("slots=0") then
@@ -238,10 +236,7 @@ local function buildPanelEmbed(statusText, color, extraFields)
         { name = "📦 Selected Crate", value = ("**%s**\n`%s`"):format(crateType, crateName), inline = true },
         {
             name = "💬 Discord Commands",
-            value =
-                "`!target <id>` `!rare` `!common`\n" ..
-                "`!gift` `!auto <n>` `!stop`\n" ..
-                "`!claim` `!state` `!panel`",
+            value = "`!target <id>` `!rare` `!common`\n`!gift` `!auto <n>` `!stop`\n`!claim` `!state` `!panel`",
             inline = false,
         },
         {
@@ -320,7 +315,6 @@ local function actionAutoBuy(maxCount)
 
     for i = 1, targetCount do
         if stopRequested then break end
-
         local st = summarizeState(fetchShopState())
         if not st.hasRoom then break end
 
@@ -365,10 +359,9 @@ end
 -- Discord command parser
 -- ============================================================
 local function handleCommand(raw, authorId)
-    local text = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local text = trim(raw)
     if text == "" then return end
     local lower = text:lower()
-
     local cmd, rest = lower:match("^!?(%S+)%s*(.*)$")
     if not cmd then return end
 
@@ -403,8 +396,7 @@ local function handleCommand(raw, authorId)
     elseif cmd == "gift" then
         actionGiftOne()
     elseif cmd == "auto" then
-        local n = tonumber(rest) or CONFIG.AUTO_BUY_DEFAULT
-        actionAutoBuy(n)
+        actionAutoBuy(tonumber(rest) or CONFIG.AUTO_BUY_DEFAULT)
     elseif cmd == "stop" or cmd == "cancel" then
         actionStop()
     end
@@ -425,22 +417,15 @@ local function initLastMessage(channelId)
 end
 
 local function pollDiscordOnce(channelId)
-    local path
-    if lastSeenMessageId then
-        path = "/channels/" .. channelId .. "/messages?after=" .. lastSeenMessageId .. "&limit=50"
-    else
-        path = "/channels/" .. channelId .. "/messages?limit=10"
-    end
+    local path = lastSeenMessageId
+        and ("/channels/" .. channelId .. "/messages?after=" .. lastSeenMessageId .. "&limit=50")
+        or ("/channels/" .. channelId .. "/messages?limit=10")
     local body = discordGet(path, BOT_TOKEN)
     if not body then return end
-
     local ok, arr = pcall(function() return HttpService:JSONDecode(body) end)
-    if not ok or type(arr) ~= "table" then return end
-    if #arr == 0 then return end
+    if not ok or type(arr) ~= "table" or #arr == 0 then return end
 
-    table.sort(arr, function(x, y)
-        return snowflakeOlder(tostring(x.id), tostring(y.id))
-    end)
+    table.sort(arr, function(x, y) return snowflakeOlder(tostring(x.id), tostring(y.id)) end)
 
     for _, msg in ipairs(arr) do
         local mid = tostring(msg.id)
@@ -454,14 +439,28 @@ local function pollDiscordOnce(channelId)
 end
 
 local function startDiscordController()
-    if not BOT_TOKEN or BOT_TOKEN == "" then
-        sendWebhook({ content = "⚠️ **BOT_TOKEN not set.**" }, true)
+    -- Diagnostic 1: token empty in this script
+    if BOT_TOKEN == "" then
+        sendWebhook({ content = "⚠️ [DIAG] BOT_TOKEN is EMPTY in the script that is currently running. You are running an OLD script — delete it and paste the new full script." }, true)
         return
     end
 
+    sendWebhook({ content = ("🔍 [DIAG] Token loaded (length %d). Checking Discord..."):format(#BOT_TOKEN) }, true)
+
+    -- Diagnostic 2: check token via /users/@me
     local meBody, meCode = discordGet("/users/@me", BOT_TOKEN)
-    if not meBody or (meCode and meCode >= 400) then
-        sendWebhook({ content = ("❌ Discord bot token invalid (HTTP %s). Regenerate token in Developer Portal."):format(tostring(meCode)) }, true)
+    if meCode == 401 then
+        sendWebhook({ content = "❌ [DIAG] Discord returned 401 Unauthorized. The BOT_TOKEN is invalid or was regenerated. Generate a new Bot Token in Developer Portal and paste it into BOT_TOKEN." }, true)
+        return
+    elseif meCode ~= 200 then
+        sendWebhook({ content = ("❌ [DIAG] /users/@me failed HTTP %s: %s"):format(tostring(meCode), tostring(meBody):sub(1, 300)) }, true)
+        return
+    end
+
+    -- Diagnostic 3: check channel access
+    local chBody, chCode = discordGet("/channels/" .. CHANNEL_ID, BOT_TOKEN)
+    if chCode == 403 or chCode == 404 then
+        sendWebhook({ content = ("❌ [DIAG] Bot cannot access channel %s (HTTP %s). Invite the bot to the server and give it View Channel + Read Message History."):format(CHANNEL_ID, tostring(chCode)) }, true)
         return
     end
 
