@@ -1,11 +1,7 @@
 -- ============================================================
 -- Discord-Controlled Crate Gifter (no Roblox GUI)
--- Polls Discord channel via Bot Token for commands
--- Commands:
---   !target <roblox_id>    !rare / !common
---   !gift                  !auto <count>
---   !stop                  !claim
---   !state / !status       !panel / !help
+-- Controls channel: 1584780195552960653
+-- Commands: !target <id> !rare !common !gift !auto <n> !stop !claim !state !panel
 -- Emergency local stop: End key
 -- ============================================================
 
@@ -20,15 +16,18 @@ if not lp then return end
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584774101728362544/efnUAyVf8ODR-ZO-TSiHmiEepEqk0mynXOqRXxwWqgZNsOVjYxjubQmPj2tXtkyL9n_A"
 
 -- ============================================================
--- ⚠️ PUT YOUR DISCORD BOT TOKEN HERE
--- Needs "Message Content Intent" enabled in Discord Developer Portal
--- Bot needs View Channel + Read Message History in the channel
+-- Discord Bot Config
+-- ⚠️ Regenerate this token in the Discord Developer Portal since it was shared
+-- Requires: Message Content Intent + View Channel + Read Message History
 -- ============================================================
-local BOT_TOKEN  = "" -- e.g. "MTI3...abc"
-local CHANNEL_ID = "" -- optional: auto-fetched from webhook if left empty
+local BOT_TOKEN  = "MTU4NDc3OTI3ODc2MjExNTI1NA.GaaxeM.XRmbK7-iqoEKk_I4GMun2kBdQfyN58mYfwL8x8"
+local CHANNEL_ID = "1584780195552960653"
+
+-- Optional: restrict who can control (Discord user IDs). Empty = anyone in channel.
+local ALLOWED_USER_IDS = {}
 
 local CONFIG = {
-    TARGET_USER_ID = 2568441, -- change with !target 11204804731
+    TARGET_USER_ID = 2568441,
     CRATES = {
         Rare   = { "Cases/Rare Crate", "Cases/RareCrate", "Rare Crate" },
         Common = { "Cases/Common Crate", "Cases/CommonCrate", "Common Crate" },
@@ -38,6 +37,7 @@ local CONFIG = {
     AUTO_BUY_DEFAULT = 10,
     AUTO_BUY_MAX = 50,
     OPEN_UI_ON_START = false,
+    POLL_INTERVAL = 2.5,
 }
 
 local REMOTES = {
@@ -59,15 +59,24 @@ local lastState = nil
 -- ============================================================
 -- HTTP helpers
 -- ============================================================
-local function httpGet(url, headers)
-    if not HTTP then return nil end
-    local ok, resp = pcall(function()
-        return HTTP({ Url = url, Method = "GET", Headers = headers or {} })
-    end)
-    if not ok or not resp then return nil end
-    local code = resp.StatusCode or resp.Status or resp.status or resp.statusCode
+local function httpReq(opts)
+    if not HTTP then return nil, 0 end
+    local ok, resp = pcall(function() return HTTP(opts) end)
+    if not ok or not resp then return nil, 0 end
+    local code = resp.StatusCode or resp.Status or resp.status or resp.statusCode or 0
     local body = resp.Body or resp.body
-    if code and code >= 400 then return nil, code, body end
+    return body, code
+end
+
+local function discordGet(path, token)
+    local body, code = httpReq({
+        Url = "https://discord.com/api/v10" .. path,
+        Method = "GET",
+        Headers = {
+            ["Authorization"] = token and ("Bot " .. token) or "",
+            ["Content-Type"] = "application/json",
+        },
+    })
     return body, code
 end
 
@@ -79,18 +88,30 @@ local function sendWebhook(payload, force)
     local body = HttpService:JSONEncode(payload)
     if not force then
         if body == lastHookBody then return end
-        local dt = os.clock() - lastHookTime
-        if dt < 2 then return end -- drop rapid non-forced duplicates
+        if os.clock() - lastHookTime < 2 then return end
     end
     lastHookTime = os.clock()
     lastHookBody = body
     pcall(function()
         HTTP({
-            Url = WEBHOOK_URL, Method = "POST",
+            Url = WEBHOOK_URL,
+            Method = "POST",
             Headers = { ["Content-Type"] = "application/json" },
             Body = body,
         })
     end)
+end
+
+-- ============================================================
+-- Snowflake compare
+-- ============================================================
+local function snowflakeOlder(a, b)
+    a, b = tostring(a), tostring(b)
+    if #a ~= #b then return #a < #b end
+    return a < b
+end
+local function snowflakeNewer(a, b)
+    return snowflakeOlder(b, a)
 end
 
 -- ============================================================
@@ -99,7 +120,6 @@ end
 local function getInstances()
     return ReplicatedStorage:WaitForChild("Network", 20):WaitForChild("Instances", 20)
 end
-
 local function getRemote(name)
     return getInstances():WaitForChild(name, 20)
 end
@@ -108,10 +128,7 @@ local function fetchShopState()
     local ok, res = pcall(function()
         return getRemote(REMOTES.ShopState):InvokeServer()
     end)
-    if ok then
-        lastState = res
-        return res
-    end
+    if ok then lastState = res; return res end
     return nil
 end
 
@@ -217,7 +234,7 @@ local function buildPanelEmbed(statusText, color, extraFields)
     local st = summarizeState(lastState)
 
     local fields = {
-        { name = "🎯 Target Roblox ID", value = ("**%d**\n`%d`"):format(target, target), inline = true },
+        { name = "🎯 Target Roblox ID", value = ("**%d**"):format(target), inline = true },
         { name = "📦 Selected Crate", value = ("**%s**\n`%s`"):format(crateType, crateName), inline = true },
         {
             name = "💬 Discord Commands",
@@ -305,12 +322,11 @@ local function actionAutoBuy(maxCount)
         if stopRequested then break end
 
         local st = summarizeState(fetchShopState())
-        if not st.hasRoom then
-            break
-        end
+        if not st.hasRoom then break end
 
         local success, res, usedPath = giftOnce(CONFIG.SELECTED_CRATE_TYPE, CONFIG.TARGET_USER_ID)
         if not success then
+            if stopRequested then break end
             local reason = type(res) == "table" and (res.Reason or HttpService:JSONEncode(res)) or tostring(res)
             sendPanel(("Auto-buy stopped at %d/%d.\nReason: `%s`")
                 :format(bought, targetCount, tostring(reason)), COLOR.Error, nil, true)
@@ -320,7 +336,6 @@ local function actionAutoBuy(maxCount)
         end
 
         bought = bought + 1
-        -- No webhook per item (prevents spam)
         if stopRequested then break end
     end
 
@@ -349,14 +364,21 @@ end
 -- ============================================================
 -- Discord command parser
 -- ============================================================
-local function handleCommand(raw)
+local function handleCommand(raw, authorId)
     local text = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if text == "" then return end
     local lower = text:lower()
 
-    -- Accept "!cmd" or "cmd"
     local cmd, rest = lower:match("^!?(%S+)%s*(.*)$")
     if not cmd then return end
+
+    if #ALLOWED_USER_IDS > 0 then
+        local ok = false
+        for _, id in ipairs(ALLOWED_USER_IDS) do
+            if tostring(authorId) == tostring(id) then ok = true; break end
+        end
+        if not ok then return end
+    end
 
     if cmd == "help" or cmd == "panel" then
         sendPanel("Control panel / help.", COLOR.Info)
@@ -385,33 +407,16 @@ local function handleCommand(raw)
         actionAutoBuy(n)
     elseif cmd == "stop" or cmd == "cancel" then
         actionStop()
-    else
-        -- ignore unknown commands so normal chat doesn't trigger actions
     end
 end
 
 -- ============================================================
--- Discord poller (Bot token required)
+-- Discord poller
 -- ============================================================
 local lastSeenMessageId = nil
 
-local function fetchChannelIdFromWebhook()
-    local id, token = WEBHOOK_URL:match("/webhooks/(%d+)/([%w_%-]+)")
-    if not id or not token then return nil end
-    local body = httpGet("https://discord.com/api/v10/webhooks/" .. id .. "/" .. token)
-    if not body then return nil end
-    local ok, decoded = pcall(function() return HttpService:JSONDecode(body) end)
-    if ok and decoded and decoded.channel_id then
-        return tostring(decoded.channel_id)
-    end
-    return nil
-end
-
 local function initLastMessage(channelId)
-    local body = httpGet(
-        "https://discord.com/api/v10/channels/" .. channelId .. "/messages?limit=1",
-        { ["Authorization"] = "Bot " .. BOT_TOKEN }
-    )
+    local body = discordGet("/channels/" .. channelId .. "/messages?limit=1", BOT_TOKEN)
     if not body then return end
     local ok, arr = pcall(function() return HttpService:JSONDecode(body) end)
     if ok and type(arr) == "table" and arr[1] and arr[1].id then
@@ -420,63 +425,57 @@ local function initLastMessage(channelId)
 end
 
 local function pollDiscordOnce(channelId)
-    local body, code = httpGet(
-        "https://discord.com/api/v10/channels/" .. channelId .. "/messages?limit=10",
-        { ["Authorization"] = "Bot " .. BOT_TOKEN }
-    )
+    local path
+    if lastSeenMessageId then
+        path = "/channels/" .. channelId .. "/messages?after=" .. lastSeenMessageId .. "&limit=50"
+    else
+        path = "/channels/" .. channelId .. "/messages?limit=10"
+    end
+    local body = discordGet(path, BOT_TOKEN)
     if not body then return end
+
     local ok, arr = pcall(function() return HttpService:JSONDecode(body) end)
     if not ok or type(arr) ~= "table" then return end
+    if #arr == 0 then return end
 
-    -- messages come newest-first; reverse to process oldest-first
-    for i = #arr, 1, -1 do
-        local msg = arr[i]
-        if msg and msg.id then
-            local mid = tostring(msg.id)
-            if not lastSeenMessageId then
-                lastSeenMessageId = mid
-            elseif mid ~= lastSeenMessageId and tonumber(mid) > tonumber(lastSeenMessageId) then
-                lastSeenMessageId = mid
-                -- Ignore bot/webhook messages
-                if not msg.author or not msg.author.bot then
-                    if not msg.webhook_id then
-                        handleCommand(msg.content)
-                    end
-                end
+    table.sort(arr, function(x, y)
+        return snowflakeOlder(tostring(x.id), tostring(y.id))
+    end)
+
+    for _, msg in ipairs(arr) do
+        local mid = tostring(msg.id)
+        if not lastSeenMessageId or snowflakeNewer(mid, lastSeenMessageId) then
+            lastSeenMessageId = mid
+            if msg.author and not msg.author.bot and not msg.webhook_id then
+                handleCommand(msg.content, msg.author.id)
             end
         end
     end
 end
 
 local function startDiscordController()
-    if BOT_TOKEN == "" or BOT_TOKEN == "YOUR_BOT_TOKEN" then
-        sendWebhook({
-            content = "⚠️ **BOT_TOKEN not set.** Paste your Discord Bot Token into the script to control from Discord.\n" ..
-                      "Local emergency stop: press `End` in Roblox."
-        }, true)
+    if not BOT_TOKEN or BOT_TOKEN == "" then
+        sendWebhook({ content = "⚠️ **BOT_TOKEN not set.**" }, true)
         return
     end
 
-    if CHANNEL_ID == "" then
-        CHANNEL_ID = fetchChannelIdFromWebhook() or ""
-    end
-    if CHANNEL_ID == "" then
-        sendWebhook({ content = "❌ Could not determine CHANNEL_ID from webhook. Set CHANNEL_ID manually." }, true)
+    local meBody, meCode = discordGet("/users/@me", BOT_TOKEN)
+    if not meBody or (meCode and meCode >= 400) then
+        sendWebhook({ content = ("❌ Discord bot token invalid (HTTP %s). Regenerate token in Developer Portal."):format(tostring(meCode)) }, true)
         return
     end
 
     initLastMessage(CHANNEL_ID)
+
     sendPanel("Discord controller online. Listening for commands...", COLOR.Info, {
-        { name = "📡 Channel", value = "`" .. tostring(CHANNEL_ID) .. "`", inline = false }
+        { name = "📡 Controls Channel", value = "`" .. tostring(CHANNEL_ID) .. "`", inline = false }
     }, true)
 
     task.spawn(function()
         while true do
             local ok, err = pcall(function() pollDiscordOnce(CHANNEL_ID) end)
-            if not ok then
-                warn("[Discord poll] error:", err)
-            end
-            task.wait(2.5)
+            if not ok then warn("[Discord poll] error:", err) end
+            task.wait(CONFIG.POLL_INTERVAL)
         end
     end)
 end
