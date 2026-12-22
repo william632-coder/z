@@ -20,7 +20,7 @@ local WEBHOOK_URL = "https://discord.com/api/webhooks/1584774101728362544/efnUAy
 -- ⚠️ If this token was leaked, regenerate it in Developer Portal
 -- Needs: Message Content Intent + View Channel + Read Message History
 -- ============================================================
-local BOT_TOKEN  = [[MTU4NDc3OTI3ODc2MjExNTI1NA.GaaxeM.XRmbK7-iqoEKk_I4GMun2kBdQfyN58mYfwL8x8]]
+local BOT_TOKEN  = [[MTU4NDc3OTI3ODc2MjExNTI1NA.GLOKP2.5DPLfPXpB-jctZe0Lv8kknsuw1Ab2bwdOnoB0Q]]
 local CHANNEL_ID = [[1584780195552960653]]
 
 local function trim(s)
