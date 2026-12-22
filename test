@@ -1,317 +1,137 @@
--- ============================================================
--- Delta Crate Gifter -> local bridge http://127.0.0.1:8765
--- Commands: !ping !target <id> !rare !common !gift !auto <n> !stop !claim !state !panel
--- ============================================================
+-- LocalScript in StarterPlayer > StarterPlayerScripts
+local player = game:GetService("Players").LocalPlayer
+local gui = Instance.new("ScreenGui")
+gui.Name = "PositionReader"
+gui.ResetOnSpawn = false
+gui.AutoLocalize = false
 
-local Players           = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local HttpService       = game:GetService("HttpService")
-local UserInputService  = game:GetService("UserInputService")
-
-local lp = Players.LocalPlayer
-if not lp then return end
-
-local BRIDGE_POLL = "http://127.0.0.1:8765/poll"
-local WEBHOOK_URL = "https://discord.com/api/webhooks/1584774101728362544/efnUAyVf8ODR-ZO-TSiHmiEepEqk0mynXOqRXxwWqgZNsOVjYxjubQmPj2tXtkyL9n_A"
-
-local HTTP = request or http_request or (syn and syn.request) or (http and http.request)
-
-local CONFIG = {
-    TARGET_USER_ID = 2568441,
-    CRATES = {
-        Rare   = { "Cases/Rare Crate", "Cases/RareCrate", "Rare Crate" },
-        Common = { "Cases/Common Crate", "Cases/CommonCrate", "Common Crate" },
-    },
-    SELECTED_CRATE_TYPE = "Common",
-    STEP_DELAY = 1.5,
-    AUTO_BUY_DEFAULT = 10,
-    AUTO_BUY_MAX = 50,
-    POLL_INTERVAL = 1.5,
-}
-
-local REMOTES = {
-    Claim     = "65_100_118_101_110_116_67_97_108_101_110_100_97_114_58_67_108_97_105_109_",
-    ShopState = "83_104_111_112_58_71_101_116_83_116_97_116_101_",
-    ShopGift  = "83_104_111_112_58_71_105_102_116_",
-}
-
-local COLOR = {
-    Rare = 0x9B59B6, Common = 0x95A5A6,
-    Success = 0x2ECC71, Error = 0xE74C3C, Info = 0x3498DB,
-}
-
-local runningAuto = false
-local stopRequested = false
-local lastState = nil
-local bridgeWarned = false
-
-local function sendWebhook(payload)
-    if not HTTP then return end
-    pcall(function()
-        HTTP({
-            Url = WEBHOOK_URL, Method = "POST",
-            Headers = { ["Content-Type"] = "application/json" },
-            Body = HttpService:JSONEncode(payload),
-        })
-    end)
+local function roundCorners(parent, radius)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius)
+	corner.Parent = parent
 end
 
-local function getInstances()
-    return ReplicatedStorage:WaitForChild("Network", 20):WaitForChild("Instances", 20)
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.AnchorPoint = Vector2.new(0, 0.5)
+panel.Position = UDim2.new(0, 12, 0.5, 0)
+panel.Size = UDim2.new(1, -24, 0, 154)
+panel.BackgroundColor3 = Color3.fromRGB(22, 28, 40)
+panel.Parent = gui
+roundCorners(panel, 14)
+
+local limit = Instance.new("UISizeConstraint")
+limit.MaxSize = Vector2.new(330, 154)
+limit.Parent = panel
+
+local white = Color3.fromRGB(242, 246, 255)
+local muted = Color3.fromRGB(172, 187, 209)
+local mint = Color3.fromRGB(100, 235, 193)
+
+local function label(name, text, size, color, position, bounds)
+	local item = Instance.new("TextLabel")
+	item.Name = name
+	item.BackgroundTransparency = 1
+	item.Font = Enum.Font.GothamMedium
+	item.TextSize = size
+	item.TextColor3 = color
+	item.TextXAlignment = Enum.TextXAlignment.Left
+	item.Text = text
+	item.Position = position
+	item.Size = bounds
+	item.Parent = panel
+	return item
 end
 
-local function getRemote(name)
-    return getInstances():WaitForChild(name, 20)
+local title = label("Title", "Position", 19, white, UDim2.fromOffset(16, 9), UDim2.new(1, -116, 0, 24))
+title.Font = Enum.Font.GothamBold
+local status = label("Status", "Press Get to capture", 13, muted, UDim2.fromOffset(16, 33), UDim2.new(1, -116, 0, 18))
+
+local get = Instance.new("TextButton")
+get.Name = "Get"
+get.Text = "Get"
+get.Font = Enum.Font.GothamBold
+get.TextSize = 16
+get.BackgroundColor3 = mint
+get.TextColor3 = Color3.fromRGB(9, 38, 36)
+get.Position = UDim2.new(1, -90, 0, 10)
+get.Size = UDim2.fromOffset(78, 42)
+get.Parent = panel
+roundCorners(get, 10)
+
+local values = {}
+local colors = {Color3.fromRGB(255, 148, 144), mint, Color3.fromRGB(132, 189, 255)}
+for i, axis in ipairs({"X", "Y", "Z"}) do
+	local x = (i - 1) / 3
+	label(axis, axis, 13, colors[i], UDim2.new(x, 16, 0, 60), UDim2.fromOffset(16, 32))
+	local value = label(axis .. "Value", "--", 16, white, UDim2.new(x, 32, 0, 60), UDim2.new(1/3, -38, 0, 32))
+	value.TextScaled = true
+	local cap = Instance.new("UITextSizeConstraint")
+	cap.MaxTextSize = 16
+	cap.Parent = value
+	values[i] = value
 end
 
-local function fetchShopState()
-    local ok, res = pcall(function()
-        return getRemote(REMOTES.ShopState):InvokeServer()
-    end)
-    if ok then lastState = res; return res end
-    return nil
-end
+local result = Instance.new("TextBox")
+result.Name = "Vector"
+result.Size = UDim2.new(1, -24, 0, 40)
+result.Position = UDim2.fromOffset(12, 101)
+result.BackgroundColor3 = Color3.fromRGB(11, 16, 26)
+result.TextColor3 = white
+result.Font = Enum.Font.Code
+result.TextSize = 14
+result.Text = ""
+result.PlaceholderText = "Vector3.new(x, y, z)"
+result.PlaceholderColor3 = muted
+result.ClearTextOnFocus = false
+result.Parent = panel
+roundCorners(result, 8)
 
-local function summarizeState(state)
-    if type(state) ~= "table" then
-        return { summary = tostring(state), hasRoom = true }
-    end
-    local found = {}
-    local function scan(t, prefix, depth)
-        if depth > 3 or type(t) ~= "table" then return end
-        for k, v in pairs(t) do
-            local key = prefix ~= "" and (prefix .. "." .. tostring(k)) or tostring(k)
-            if type(v) ~= "table" then
-                table.insert(found, key .. "=" .. tostring(v))
-            elseif depth < 3 then
-                scan(v, key, depth + 1)
-            end
-        end
-    end
-    scan(state, "", 0)
-    local joined = table.concat(found, ", ")
-    if #joined > 900 then joined = joined:sub(1, 900) .. "..." end
-    local hasRoom = true
-    local lj = joined:lower()
-    if lj:find("full=true") or lj:find("canfit=false") or lj:find("room=0") or lj:find("slots=0") then
-        hasRoom = false
-    end
-    return { summary = joined ~= "" and joined or tostring(state), hasRoom = hasRoom }
-end
-
-local function getCrateName(crateType)
-    local list = CONFIG.CRATES[crateType] or CONFIG.CRATES.Common
-    return list[1]
-end
-
-local function sleepStop(seconds)
-    local t0 = os.clock()
-    while os.clock() - t0 < seconds do
-        if stopRequested then return false end
-        task.wait(0.2)
-    end
-    return true
-end
-
-local function buildPanelEmbed(statusText, color, extraFields)
-    local crateType = CONFIG.SELECTED_CRATE_TYPE
-    local crateName = getCrateName(crateType)
-    local st = summarizeState(lastState)
-    local fields = {
-        { name = "🎯 Target Roblox ID", value = ("**%d**"):format(CONFIG.TARGET_USER_ID), inline = true },
-        { name = "📦 Selected Crate", value = ("**%s**\n`%s`"):format(crateType, crateName), inline = true },
-        { name = "💬 Commands", value = "`!target <id>` `!rare` `!common` `!gift` `!auto <n>` `!stop` `!claim` `!state` `!panel`", inline = false },
-        { name = "📊 Shop State", value = "```" .. tostring(st.summary):sub(1, 1000) .. "```", inline = false },
-    }
-    if extraFields then
-        for _, f in ipairs(extraFields) do table.insert(fields, f) end
-    end
-    return {
-        title = "🎁 Crate Gifter Control Panel",
-        description = statusText or "Ready.",
-        color = color or COLOR[crateType] or COLOR.Info,
-        fields = fields,
-        footer = { text = "Crate Logger • " .. os.date("%Y-%m-%d %H:%M:%S") },
-        timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-    }
-end
-
-local function sendPanel(statusText, color, extraFields)
-    sendWebhook({ embeds = { buildPanelEmbed(statusText, color, extraFields) } })
-end
-
-local function giftOnce(crateType, targetId)
-    fetchShopState()
-    if not sleepStop(CONFIG.STEP_DELAY) then return false, "Stopped", "" end
-
-    local cratePath = getCrateName(crateType)
-    local ok, res = pcall(function()
-        return getRemote(REMOTES.ShopGift):InvokeServer(cratePath, "Credits", targetId)
-    end)
-
-    if (not ok or (type(res) == "table" and res.Success == false)) and CONFIG.CRATES[crateType] then
-        for i = 2, #CONFIG.CRATES[crateType] do
-            local alt = CONFIG.CRATES[crateType][i]
-            local ok2, res2 = pcall(function()
-                return getRemote(REMOTES.ShopGift):InvokeServer(alt, "Credits", targetId)
-            end)
-            if ok2 and (type(res2) ~= "table" or res2.Success ~= false) then
-                ok, res, cratePath = ok2, res2, alt
-                break
-            end
-            task.wait(1)
-        end
-    end
-
-    sleepStop(CONFIG.STEP_DELAY)
-    fetchShopState()
-
-    local success = ok and not (type(res) == "table" and res.Success == false)
-    return success, res, cratePath
-end
-
-local function actionGiftOne()
-    if runningAuto then
-        sendPanel("Auto-buy is already running. Use `!stop` first.", COLOR.Error)
-        return
-    end
-    local success, res, usedPath = giftOnce(CONFIG.SELECTED_CRATE_TYPE, CONFIG.TARGET_USER_ID)
-    if success then
-        sendPanel(("Gifted **%s** to Roblox ID `%d`."):format(usedPath, CONFIG.TARGET_USER_ID), COLOR.Success)
-    else
-        local reason = type(res) == "table" and (res.Reason or HttpService:JSONEncode(res)) or tostring(res)
-        sendPanel("Gift failed: " .. tostring(reason), COLOR.Error)
-    end
-end
-
-local function actionAutoBuy(maxCount)
-    if runningAuto then
-        sendPanel("Auto-buy already running. Use `!stop`.", COLOR.Error)
-        return
-    end
-    runningAuto = true
-    stopRequested = false
-    local targetCount = math.clamp(maxCount or CONFIG.AUTO_BUY_DEFAULT, 1, CONFIG.AUTO_BUY_MAX)
-    local bought = 0
-
-    sendPanel(("Auto-buy started: up to **%d** x **%s** for `%d`. Send `!stop` to cancel.")
-        :format(targetCount, CONFIG.SELECTED_CRATE_TYPE, CONFIG.TARGET_USER_ID), COLOR.Info)
-
-    for _ = 1, targetCount do
-        if stopRequested then break end
-        local st = summarizeState(fetchShopState())
-        if not st.hasRoom then break end
-
-        local success, res, _ = giftOnce(CONFIG.SELECTED_CRATE_TYPE, CONFIG.TARGET_USER_ID)
-        if not success then
-            if stopRequested then break end
-            local reason = type(res) == "table" and (res.Reason or HttpService:JSONEncode(res)) or tostring(res)
-            sendPanel(("Auto-buy stopped at %d/%d. Reason: `%s`"):format(bought, targetCount, tostring(reason)), COLOR.Error)
-            runningAuto = false
-            stopRequested = false
-            return
-        end
-        bought = bought + 1
-    end
-
-    local stoppedEarly = stopRequested
-    runningAuto = false
-    stopRequested = false
-    sendPanel((stoppedEarly and "Auto-buy **stopped** by user. " or "Auto-buy finished. ") ..
-        ("Bought & gifted **%d** x `%s` to `%d`."):format(bought, getCrateName(CONFIG.SELECTED_CRATE_TYPE), CONFIG.TARGET_USER_ID),
-        stoppedEarly and COLOR.Common or COLOR.Success)
-end
-
-local function handleCommand(raw)
-    local text = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if text == "" then return end
-    local cmd, rest = text:lower():match("^!?(%S+)%s*(.*)$")
-    if not cmd then return end
-
-    if cmd == "ping" then
-        sendPanel("Pong! Bridge + Delta connection working.", COLOR.Success)
-    elseif cmd == "help" or cmd == "panel" then
-        sendPanel("Control panel / help.", COLOR.Info)
-    elseif cmd == "state" or cmd == "status" then
-        fetchShopState()
-        sendPanel("Shop state refreshed.", COLOR.Info)
-    elseif cmd == "claim" then
-        local ok, err = pcall(function() getRemote(REMOTES.Claim):InvokeServer(21) end)
-        if ok then sendPanel("Daily / Avander claimed.", COLOR.Success)
-        else sendPanel("Claim failed: " .. tostring(err), COLOR.Error) end
-    elseif cmd == "rare" then
-        CONFIG.SELECTED_CRATE_TYPE = "Rare"
-        sendPanel("Selected **Rare Crate**.", COLOR.Rare)
-    elseif cmd == "common" then
-        CONFIG.SELECTED_CRATE_TYPE = "Common"
-        sendPanel("Selected **Common Crate**.", COLOR.Common)
-    elseif cmd == "target" then
-        local id = tonumber(rest)
-        if id then
-            CONFIG.TARGET_USER_ID = id
-            sendPanel(("Target set to Roblox ID `%d`."):format(id), COLOR.Info)
-        else
-            sendPanel("Usage: `!target 2568441`", COLOR.Error)
-        end
-    elseif cmd == "gift" then
-        task.spawn(actionGiftOne)
-    elseif cmd == "auto" then
-        local n = tonumber(rest) or CONFIG.AUTO_BUY_DEFAULT
-        task.spawn(function() actionAutoBuy(n) end)
-    elseif cmd == "stop" or cmd == "cancel" then
-        stopRequested = true
-        sendPanel("Stop requested.", COLOR.Common)
-    end
-end
-
-local function pollBridgeOnce()
-    if not HTTP then return end
-    local ok, resp = pcall(function()
-        return HTTP({ Url = BRIDGE_POLL, Method = "GET" })
-    end)
-    if not ok or not resp then
-        if not bridgeWarned then
-            bridgeWarned = true
-            sendPanel("⚠️ Delta could not reach local bridge http://127.0.0.1:8765/poll. Make sure RunBridge.bat is still open, or Delta blocks localhost.", COLOR.Error)
-        end
-        return
-    end
-
-    local code = resp.StatusCode or resp.Status or resp.status or resp.statusCode or 0
-    local body = resp.Body or resp.body or ""
-    if code ~= 200 then
-        if not bridgeWarned then
-            bridgeWarned = true
-            sendPanel(("⚠️ Bridge returned HTTP %s"):format(tostring(code)), COLOR.Error)
-        end
-        return
-    end
-
-    bridgeWarned = false
-    local ok2, data = pcall(function() return HttpService:JSONDecode(body) end)
-    if not ok2 or type(data) ~= "table" or type(data.commands) ~= "table" then return end
-
-    for _, cmd in ipairs(data.commands) do
-        task.spawn(function() handleCommand(cmd) end)
-    end
-end
-
-UserInputService.InputBegan:Connect(function(input, gp)
-    if gp then return end
-    if input.KeyCode == Enum.KeyCode.End then
-        stopRequested = true
-        warn("[STOP] End key pressed.")
-    end
+-- Select the code for copying. Discard accidental edits when focus leaves.
+local snapshot = ""
+local captures = 0
+result.Focused:Connect(function()
+	task.defer(function()
+		if result:IsFocused() and snapshot ~= "" then
+			result.CursorPosition = #snapshot + 1
+			result.SelectionStart = 1
+		end
+	end)
+end)
+result.FocusLost:Connect(function()
+	result.Text = snapshot
 end)
 
-if not game:IsLoaded() then game.Loaded:Wait() end
-task.wait(2)
-fetchShopState()
-sendPanel("Delta script loaded. Send `!ping` in Discord controls channel.", COLOR.Info)
+get.Activated:Connect(function()
+	-- Look up the current character every time, including after a respawn.
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root or not root:IsA("BasePart") then
+		status.Text = "Spawning... try again"
+		return
+	end
 
-task.spawn(function()
-    while true do
-        pcall(pollBridgeOnce)
-        task.wait(CONFIG.POLL_INTERVAL)
-    end
+	local cf = root.CFrame
+	local p = cf.Position
+	local coordinates = {}
+	for i, number in ipairs({p.X, p.Y, p.Z}) do
+		coordinates[i] = string.format("%.2f", number)
+		values[i].Text = coordinates[i]
+	end
+	snapshot = "Vector3.new(" .. table.concat(coordinates, ", ") .. ")"
+	result.Text = snapshot
+	result.TextSize = math.clamp(math.floor((result.AbsoluteSize.X - 12) * 1.8 / #snapshot), 10, 14)
+	local _, yaw = cf:ToOrientation()
+	captures += 1
+	status.Text = string.format("Yaw %.1f°   /   #%d", math.deg(yaw), captures)
+
+	-- Print a reusable full transform as well as the position.
+	local components = {}
+	for i, number in ipairs({cf:GetComponents()}) do
+		components[i] = string.format("%.9g", number)
+	end
+	print(snapshot)
+	print("CFrame.new(" .. table.concat(components, ", ") .. ")")
 end)
+
+gui.Parent = player:WaitForChild("PlayerGui")
