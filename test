@@ -1,5 +1,5 @@
 -- ============================================================
--- Discord-Controlled Crate Gifter
+-- Discord-Controlled Crate Gifter (fixed headers)
 -- Controls channel: 1584780195552960653
 -- Commands: !target <id> !rare !common !gift !auto <n> !stop !claim !state !panel
 -- Emergency local stop: End key
@@ -15,14 +15,12 @@ if not lp then return end
 
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584774101728362544/efnUAyVf8ODR-ZO-TSiHmiEepEqk0mynXOqRXxwWqgZNsOVjYxjubQmPj2tXtkyL9n_A"
 
--- ⚠️ PASTE YOUR NEW BOT TOKEN HERE (from Developer Portal -> Bot -> Reset Token)
-local BOT_TOKEN  = "MTU4NDc3OTI3ODc2MjExNTI1NA.GY0CFx.RiYR_gaZNM3c66cEapM166L_N53tRIUVP4wL2E"
+-- ⚠️ Put your token here (single string, no extra quotes inside)
+local BOT_TOKEN  = "MTU4NDc3OTI3ODc2MjExNTI1NA.Gktg_G.D8IYoPIXBORUZAt9CdCa7pX7pryWCeStWlAYcg"
 local CHANNEL_ID = "1584780195552960653"
 
-local function trim(s)
-    return (tostring(s):gsub("^%s+", ""):gsub("%s+$", ""))
-end
-BOT_TOKEN = trim(BOT_TOKEN)
+local function trim(s) return (tostring(s):gsub("^%s+", ""):gsub("%s+$", "")) end
+BOT_TOKEN  = trim(BOT_TOKEN)
 CHANNEL_ID = trim(CHANNEL_ID)
 
 local ALLOWED_USER_IDS = {}
@@ -37,7 +35,6 @@ local CONFIG = {
     STEP_DELAY = 1.5,
     AUTO_BUY_DEFAULT = 10,
     AUTO_BUY_MAX = 50,
-    OPEN_UI_ON_START = false,
     POLL_INTERVAL = 2.5,
 }
 
@@ -66,13 +63,13 @@ local function httpReq(opts)
     return tostring(body), code
 end
 
-local function discordGet(path, token)
+local function discordGet(path)
     return httpReq({
         Url = "https://discord.com/api/v10" .. path,
         Method = "GET",
         Headers = {
-            ["Authorization"] = "Bot " .. token,
-            ["Content-Type"] = "application/json",
+            ["Authorization"] = "Bot " .. BOT_TOKEN,
+            ["User-Agent"]    = "DiscordBot (https://discord.com, 1.0)",
         },
     })
 end
@@ -347,7 +344,7 @@ end
 local lastSeenMessageId = nil
 
 local function initLastMessage(channelId)
-    local body = discordGet("/channels/" .. channelId .. "/messages?limit=1", BOT_TOKEN)
+    local body = discordGet("/channels/" .. channelId .. "/messages?limit=1")
     if not body then return end
     local ok, arr = pcall(function() return HttpService:JSONDecode(body) end)
     if ok and type(arr) == "table" and arr[1] and arr[1].id then
@@ -359,7 +356,7 @@ local function pollDiscordOnce(channelId)
     local path = lastSeenMessageId
         and ("/channels/" .. channelId .. "/messages?after=" .. lastSeenMessageId .. "&limit=50")
         or ("/channels/" .. channelId .. "/messages?limit=10")
-    local body = discordGet(path, BOT_TOKEN)
+    local body = discordGet(path)
     if not body then return end
     local ok, arr = pcall(function() return HttpService:JSONDecode(body) end)
     if not ok or type(arr) ~= "table" or #arr == 0 then return end
@@ -378,25 +375,20 @@ local function pollDiscordOnce(channelId)
 end
 
 local function startDiscordController()
-    if BOT_TOKEN == "" or BOT_TOKEN == "PASTE_NEW_BOT_TOKEN_HERE" then
-        sendWebhook({ content = "⚠️ [DIAG] BOT_TOKEN not set in this script. Paste your NEW token into BOT_TOKEN." }, true)
+    if BOT_TOKEN == "" or BOT_TOKEN == "PASTE_NEW_TOKEN_HERE" then
+        sendWebhook({ content = "⚠️ BOT_TOKEN empty." }, true)
         return
     end
 
-    sendWebhook({ content = ("🔍 [DIAG] Token loaded (length %d). Checking Discord..."):format(#BOT_TOKEN) }, true)
-
-    local meBody, meCode = discordGet("/users/@me", BOT_TOKEN)
-    if meCode == 401 then
-        sendWebhook({ content = "❌ [DIAG] Discord returned 401 Unauthorized. The token is invalid/revoked. Generate a NEW Bot Token in Developer Portal and paste it in." }, true)
-        return
-    elseif meCode ~= 200 then
-        sendWebhook({ content = ("❌ [DIAG] /users/@me failed HTTP %s: %s"):format(tostring(meCode), tostring(meBody):sub(1, 300)) }, true)
+    local meBody, meCode = discordGet("/users/@me")
+    if meCode ~= 200 then
+        sendWebhook({ content = ("❌ [DIAG] /users/@me HTTP %s: %s"):format(tostring(meCode), tostring(meBody):sub(1, 300)) }, true)
         return
     end
 
-    local chBody, chCode = discordGet("/channels/" .. CHANNEL_ID, BOT_TOKEN)
+    local chBody, chCode = discordGet("/channels/" .. CHANNEL_ID)
     if chCode == 403 or chCode == 404 then
-        sendWebhook({ content = ("❌ [DIAG] Bot cannot access channel %s (HTTP %s). Invite the bot to the server and give View Channel + Read Message History."):format(CHANNEL_ID, tostring(chCode)) }, true)
+        sendWebhook({ content = ("❌ Bot cannot access channel %s (HTTP %s). Invite bot + View Channel + Read Message History."):format(CHANNEL_ID, tostring(chCode)) }, true)
         return
     end
 
