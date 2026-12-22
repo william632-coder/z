@@ -1,8 +1,6 @@
 -- ============================================================
--- Discord-Controlled Crate Gifter (fixed headers)
--- Controls channel: 1584780195552960653
--- Commands: !target <id> !rare !common !gift !auto <n> !stop !claim !state !panel
--- Emergency local stop: End key
+-- Delta Crate Gifter -> local bridge http://127.0.0.1:8765
+-- Commands: !ping !target <id> !rare !common !gift !auto <n> !stop !claim !state !panel
 -- ============================================================
 
 local Players           = game:GetService("Players")
@@ -13,17 +11,10 @@ local UserInputService  = game:GetService("UserInputService")
 local lp = Players.LocalPlayer
 if not lp then return end
 
+local BRIDGE_POLL = "http://127.0.0.1:8765/poll"
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584774101728362544/efnUAyVf8ODR-ZO-TSiHmiEepEqk0mynXOqRXxwWqgZNsOVjYxjubQmPj2tXtkyL9n_A"
 
--- ⚠️ Put your token here (single string, no extra quotes inside)
-local BOT_TOKEN  = "MTU4NDc3OTI3ODc2MjExNTI1NA.GseI60.Fwn7TklDz-3xxQK8TzPctWd9-cTnWXIvV1hyeI"
-local CHANNEL_ID = "1584780195552960653"
-
-local function trim(s) return (tostring(s):gsub("^%s+", ""):gsub("%s+$", "")) end
-BOT_TOKEN  = trim(BOT_TOKEN)
-CHANNEL_ID = trim(CHANNEL_ID)
-
-local ALLOWED_USER_IDS = {}
+local HTTP = request or http_request or (syn and syn.request) or (http and http.request)
 
 local CONFIG = {
     TARGET_USER_ID = 2568441,
@@ -35,7 +26,7 @@ local CONFIG = {
     STEP_DELAY = 1.5,
     AUTO_BUY_DEFAULT = 10,
     AUTO_BUY_MAX = 50,
-    POLL_INTERVAL = 2.5,
+    POLL_INTERVAL = 1.5,
 }
 
 local REMOTES = {
@@ -49,85 +40,49 @@ local COLOR = {
     Success = 0x2ECC71, Error = 0xE74C3C, Info = 0x3498DB,
 }
 
-local HTTP = request or http_request or (syn and syn.request) or (http and http.request)
 local runningAuto = false
 local stopRequested = false
 local lastState = nil
+local bridgeWarned = false
 
-local function httpReq(opts)
-    if not HTTP then return nil, 0 end
-    local ok, resp = pcall(function() return HTTP(opts) end)
-    if not ok or not resp then return nil, 0 end
-    local code = resp.StatusCode or resp.Status or resp.status or resp.statusCode or 0
-    local body = resp.Body or resp.body or ""
-    return tostring(body), code
-end
-
-local function discordGet(path)
-    return httpReq({
-        Url = "https://discord.com/api/v10" .. path,
-        Method = "GET",
-        Headers = {
-            ["Authorization"] = "Bot " .. BOT_TOKEN,
-            ["User-Agent"]    = "DiscordBot (https://discord.com, 1.0)",
-        },
-    })
-end
-
-local lastHookTime = 0
-local lastHookBody = ""
-
-local function sendWebhook(payload, force)
+local function sendWebhook(payload)
     if not HTTP then return end
-    local body = HttpService:JSONEncode(payload)
-    if not force then
-        if body == lastHookBody then return end
-        if os.clock() - lastHookTime < 2 then return end
-    end
-    lastHookTime = os.clock()
-    lastHookBody = body
     pcall(function()
         HTTP({
             Url = WEBHOOK_URL, Method = "POST",
             Headers = { ["Content-Type"] = "application/json" },
-            Body = body,
+            Body = HttpService:JSONEncode(payload),
         })
     end)
 end
 
-local function snowflakeOlder(a, b)
-    a, b = tostring(a), tostring(b)
-    if #a ~= #b then return #a < #b end
-    return a < b
-end
-local function snowflakeNewer(a, b) return snowflakeOlder(b, a) end
-
 local function getInstances()
     return ReplicatedStorage:WaitForChild("Network", 20):WaitForChild("Instances", 20)
 end
+
 local function getRemote(name)
     return getInstances():WaitForChild(name, 20)
 end
 
 local function fetchShopState()
-    local ok, res = pcall(function() return getRemote(REMOTES.ShopState):InvokeServer() end)
+    local ok, res = pcall(function()
+        return getRemote(REMOTES.ShopState):InvokeServer()
+    end)
     if ok then lastState = res; return res end
     return nil
 end
 
 local function summarizeState(state)
     if type(state) ~= "table" then
-        return { summary = tostring(state), credits = nil, hasRoom = true }
+        return { summary = tostring(state), hasRoom = true }
     end
-    local found, credits = {}, nil
+    local found = {}
     local function scan(t, prefix, depth)
         if depth > 3 or type(t) ~= "table" then return end
         for k, v in pairs(t) do
             local key = prefix ~= "" and (prefix .. "." .. tostring(k)) or tostring(k)
-            local lk = tostring(k):lower()
             if type(v) ~= "table" then
                 table.insert(found, key .. "=" .. tostring(v))
-                if lk == "credits" and tonumber(v) then credits = tonumber(v) end
             elseif depth < 3 then
                 scan(v, key, depth + 1)
             end
@@ -141,17 +96,12 @@ local function summarizeState(state)
     if lj:find("full=true") or lj:find("canfit=false") or lj:find("room=0") or lj:find("slots=0") then
         hasRoom = false
     end
-    return { summary = joined ~= "" and joined or tostring(state), credits = credits, hasRoom = hasRoom }
+    return { summary = joined ~= "" and joined or tostring(state), hasRoom = hasRoom }
 end
 
 local function getCrateName(crateType)
     local list = CONFIG.CRATES[crateType] or CONFIG.CRATES.Common
     return list[1]
-end
-
-local function claimReward()
-    local ok, err = pcall(function() getRemote(REMOTES.Claim):InvokeServer(21) end)
-    return ok, err
 end
 
 local function sleepStop(seconds)
@@ -163,9 +113,36 @@ local function sleepStop(seconds)
     return true
 end
 
+local function buildPanelEmbed(statusText, color, extraFields)
+    local crateType = CONFIG.SELECTED_CRATE_TYPE
+    local crateName = getCrateName(crateType)
+    local st = summarizeState(lastState)
+    local fields = {
+        { name = "🎯 Target Roblox ID", value = ("**%d**"):format(CONFIG.TARGET_USER_ID), inline = true },
+        { name = "📦 Selected Crate", value = ("**%s**\n`%s`"):format(crateType, crateName), inline = true },
+        { name = "💬 Commands", value = "`!target <id>` `!rare` `!common` `!gift` `!auto <n>` `!stop` `!claim` `!state` `!panel`", inline = false },
+        { name = "📊 Shop State", value = "```" .. tostring(st.summary):sub(1, 1000) .. "```", inline = false },
+    }
+    if extraFields then
+        for _, f in ipairs(extraFields) do table.insert(fields, f) end
+    end
+    return {
+        title = "🎁 Crate Gifter Control Panel",
+        description = statusText or "Ready.",
+        color = color or COLOR[crateType] or COLOR.Info,
+        fields = fields,
+        footer = { text = "Crate Logger • " .. os.date("%Y-%m-%d %H:%M:%S") },
+        timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    }
+end
+
+local function sendPanel(statusText, color, extraFields)
+    sendWebhook({ embeds = { buildPanelEmbed(statusText, color, extraFields) } })
+end
+
 local function giftOnce(crateType, targetId)
     fetchShopState()
-    if not sleepStop(CONFIG.STEP_DELAY) then return false, "Stopped" end
+    if not sleepStop(CONFIG.STEP_DELAY) then return false, "Stopped", "" end
 
     local cratePath = getCrateName(crateType)
     local ok, res = pcall(function()
@@ -193,48 +170,6 @@ local function giftOnce(crateType, targetId)
     return success, res, cratePath
 end
 
-local function buildPanelEmbed(statusText, color, extraFields)
-    local crateType = CONFIG.SELECTED_CRATE_TYPE
-    local crateName = getCrateName(crateType)
-    local target = CONFIG.TARGET_USER_ID
-    local st = summarizeState(lastState)
-
-    local fields = {
-        { name = "🎯 Target Roblox ID", value = ("**%d**"):format(target), inline = true },
-        { name = "📦 Selected Crate", value = ("**%s**\n`%s`"):format(crateType, crateName), inline = true },
-        { name = "💬 Discord Commands", value = "`!target <id>` `!rare` `!common`\n`!gift` `!auto <n>` `!stop`\n`!claim` `!state` `!panel`", inline = false },
-        { name = "📊 Shop State", value = "```" .. tostring(st.summary):sub(1, 1000) .. "```", inline = false },
-        { name = "🛑 Stop", value = "Type `!stop` in Discord (or press `End` in Roblox) to cancel auto-buy.", inline = false },
-    }
-    if extraFields then
-        for _, f in ipairs(extraFields) do table.insert(fields, f) end
-    end
-
-    return {
-        title = "🎁 Crate Gifter Control Panel",
-        description = statusText or "Ready.",
-        color = color or COLOR[crateType] or COLOR.Info,
-        fields = fields,
-        footer = { text = "Crate Logger • " .. os.date("%Y-%m-%d %H:%M:%S") },
-        timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-    }
-end
-
-local function sendPanel(statusText, color, extraFields, force)
-    sendWebhook({ embeds = { buildPanelEmbed(statusText, color, extraFields) } }, force)
-end
-
-local function actionState()
-    fetchShopState()
-    sendPanel("Shop state refreshed.", COLOR.Info)
-end
-
-local function actionClaim()
-    local ok, err = claimReward()
-    if ok then sendPanel("Daily / Avander claimed.", COLOR.Success)
-    else sendPanel("Claim failed: " .. tostring(err), COLOR.Error, nil, true) end
-end
-
 local function actionGiftOne()
     if runningAuto then
         sendPanel("Auto-buy is already running. Use `!stop` first.", COLOR.Error)
@@ -245,13 +180,13 @@ local function actionGiftOne()
         sendPanel(("Gifted **%s** to Roblox ID `%d`."):format(usedPath, CONFIG.TARGET_USER_ID), COLOR.Success)
     else
         local reason = type(res) == "table" and (res.Reason or HttpService:JSONEncode(res)) or tostring(res)
-        sendPanel("Gift failed: " .. tostring(reason), COLOR.Error, nil, true)
+        sendPanel("Gift failed: " .. tostring(reason), COLOR.Error)
     end
 end
 
 local function actionAutoBuy(maxCount)
     if runningAuto then
-        sendPanel("Auto-buy is already running. Use `!stop` to cancel.", COLOR.Error)
+        sendPanel("Auto-buy already running. Use `!stop`.", COLOR.Error)
         return
     end
     runningAuto = true
@@ -259,68 +194,51 @@ local function actionAutoBuy(maxCount)
     local targetCount = math.clamp(maxCount or CONFIG.AUTO_BUY_DEFAULT, 1, CONFIG.AUTO_BUY_MAX)
     local bought = 0
 
-    sendPanel(("Auto-buy started: up to **%d** x **%s** for `%d`. Type `!stop` to cancel.")
-        :format(targetCount, CONFIG.SELECTED_CRATE_TYPE, CONFIG.TARGET_USER_ID), COLOR.Info, nil, true)
+    sendPanel(("Auto-buy started: up to **%d** x **%s** for `%d`. Send `!stop` to cancel.")
+        :format(targetCount, CONFIG.SELECTED_CRATE_TYPE, CONFIG.TARGET_USER_ID), COLOR.Info)
 
-    for i = 1, targetCount do
+    for _ = 1, targetCount do
         if stopRequested then break end
         local st = summarizeState(fetchShopState())
         if not st.hasRoom then break end
 
-        local success, res, usedPath = giftOnce(CONFIG.SELECTED_CRATE_TYPE, CONFIG.TARGET_USER_ID)
+        local success, res, _ = giftOnce(CONFIG.SELECTED_CRATE_TYPE, CONFIG.TARGET_USER_ID)
         if not success then
             if stopRequested then break end
             local reason = type(res) == "table" and (res.Reason or HttpService:JSONEncode(res)) or tostring(res)
-            sendPanel(("Auto-buy stopped at %d/%d.\nReason: `%s`")
-                :format(bought, targetCount, tostring(reason)), COLOR.Error, nil, true)
+            sendPanel(("Auto-buy stopped at %d/%d. Reason: `%s`"):format(bought, targetCount, tostring(reason)), COLOR.Error)
             runningAuto = false
             stopRequested = false
             return
         end
         bought = bought + 1
-        if stopRequested then break end
     end
 
     local stoppedEarly = stopRequested
     runningAuto = false
     stopRequested = false
-
     sendPanel((stoppedEarly and "Auto-buy **stopped** by user. " or "Auto-buy finished. ") ..
-        ("Bought & gifted **%d** x `%s` to `%d`.")
-            :format(bought, getCrateName(CONFIG.SELECTED_CRATE_TYPE), CONFIG.TARGET_USER_ID),
-        stoppedEarly and COLOR.Common or COLOR.Success, nil, true)
+        ("Bought & gifted **%d** x `%s` to `%d`."):format(bought, getCrateName(CONFIG.SELECTED_CRATE_TYPE), CONFIG.TARGET_USER_ID),
+        stoppedEarly and COLOR.Common or COLOR.Success)
 end
 
-local function actionStop()
-    if runningAuto then
-        stopRequested = true
-        sendPanel("Stop requested. Finishing current step...", COLOR.Common, nil, true)
-    else
-        stopRequested = true
-        sendPanel("Nothing is running (stop flag reset).", COLOR.Info)
-        task.wait(1)
-        stopRequested = false
-    end
-end
-
-local function handleCommand(raw, authorId)
-    local text = trim(raw)
+local function handleCommand(raw)
+    local text = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if text == "" then return end
-    local lower = text:lower()
-    local cmd, rest = lower:match("^!?(%S+)%s*(.*)$")
+    local cmd, rest = text:lower():match("^!?(%S+)%s*(.*)$")
     if not cmd then return end
 
-    if #ALLOWED_USER_IDS > 0 then
-        local ok = false
-        for _, id in ipairs(ALLOWED_USER_IDS) do
-            if tostring(authorId) == tostring(id) then ok = true; break end
-        end
-        if not ok then return end
-    end
-
-    if cmd == "help" or cmd == "panel" then sendPanel("Control panel / help.", COLOR.Info)
-    elseif cmd == "state" or cmd == "status" then actionState()
-    elseif cmd == "claim" then actionClaim()
+    if cmd == "ping" then
+        sendPanel("Pong! Bridge + Delta connection working.", COLOR.Success)
+    elseif cmd == "help" or cmd == "panel" then
+        sendPanel("Control panel / help.", COLOR.Info)
+    elseif cmd == "state" or cmd == "status" then
+        fetchShopState()
+        sendPanel("Shop state refreshed.", COLOR.Info)
+    elseif cmd == "claim" then
+        local ok, err = pcall(function() getRemote(REMOTES.Claim):InvokeServer(21) end)
+        if ok then sendPanel("Daily / Avander claimed.", COLOR.Success)
+        else sendPanel("Claim failed: " .. tostring(err), COLOR.Error) end
     elseif cmd == "rare" then
         CONFIG.SELECTED_CRATE_TYPE = "Rare"
         sendPanel("Selected **Rare Crate**.", COLOR.Rare)
@@ -335,86 +253,65 @@ local function handleCommand(raw, authorId)
         else
             sendPanel("Usage: `!target 2568441`", COLOR.Error)
         end
-    elseif cmd == "gift" then actionGiftOne()
-    elseif cmd == "auto" then actionAutoBuy(tonumber(rest) or CONFIG.AUTO_BUY_DEFAULT)
-    elseif cmd == "stop" or cmd == "cancel" then actionStop()
+    elseif cmd == "gift" then
+        task.spawn(actionGiftOne)
+    elseif cmd == "auto" then
+        local n = tonumber(rest) or CONFIG.AUTO_BUY_DEFAULT
+        task.spawn(function() actionAutoBuy(n) end)
+    elseif cmd == "stop" or cmd == "cancel" then
+        stopRequested = true
+        sendPanel("Stop requested.", COLOR.Common)
     end
 end
 
-local lastSeenMessageId = nil
-
-local function initLastMessage(channelId)
-    local body = discordGet("/channels/" .. channelId .. "/messages?limit=1")
-    if not body then return end
-    local ok, arr = pcall(function() return HttpService:JSONDecode(body) end)
-    if ok and type(arr) == "table" and arr[1] and arr[1].id then
-        lastSeenMessageId = tostring(arr[1].id)
-    end
-end
-
-local function pollDiscordOnce(channelId)
-    local path = lastSeenMessageId
-        and ("/channels/" .. channelId .. "/messages?after=" .. lastSeenMessageId .. "&limit=50")
-        or ("/channels/" .. channelId .. "/messages?limit=10")
-    local body = discordGet(path)
-    if not body then return end
-    local ok, arr = pcall(function() return HttpService:JSONDecode(body) end)
-    if not ok or type(arr) ~= "table" or #arr == 0 then return end
-
-    table.sort(arr, function(x, y) return snowflakeOlder(tostring(x.id), tostring(y.id)) end)
-
-    for _, msg in ipairs(arr) do
-        local mid = tostring(msg.id)
-        if not lastSeenMessageId or snowflakeNewer(mid, lastSeenMessageId) then
-            lastSeenMessageId = mid
-            if msg.author and not msg.author.bot and not msg.webhook_id then
-                handleCommand(msg.content, msg.author.id)
-            end
-        end
-    end
-end
-
-local function startDiscordController()
-    if BOT_TOKEN == "" or BOT_TOKEN == "PASTE_NEW_TOKEN_HERE" then
-        sendWebhook({ content = "⚠️ BOT_TOKEN empty." }, true)
-        return
-    end
-
-    local meBody, meCode = discordGet("/users/@me")
-    if meCode ~= 200 then
-        sendWebhook({ content = ("❌ [DIAG] /users/@me HTTP %s: %s"):format(tostring(meCode), tostring(meBody):sub(1, 300)) }, true)
-        return
-    end
-
-    local chBody, chCode = discordGet("/channels/" .. CHANNEL_ID)
-    if chCode == 403 or chCode == 404 then
-        sendWebhook({ content = ("❌ Bot cannot access channel %s (HTTP %s). Invite bot + View Channel + Read Message History."):format(CHANNEL_ID, tostring(chCode)) }, true)
-        return
-    end
-
-    initLastMessage(CHANNEL_ID)
-    sendPanel("Discord controller online. Listening for commands...", COLOR.Info, {
-        { name = "📡 Controls Channel", value = "`" .. tostring(CHANNEL_ID) .. "`", inline = false }
-    }, true)
-
-    task.spawn(function()
-        while true do
-            local ok, err = pcall(function() pollDiscordOnce(CHANNEL_ID) end)
-            if not ok then warn("[Discord poll] error:", err) end
-            task.wait(CONFIG.POLL_INTERVAL)
-        end
+local function pollBridgeOnce()
+    if not HTTP then return end
+    local ok, resp = pcall(function()
+        return HTTP({ Url = BRIDGE_POLL, Method = "GET" })
     end)
+    if not ok or not resp then
+        if not bridgeWarned then
+            bridgeWarned = true
+            sendPanel("⚠️ Delta could not reach local bridge http://127.0.0.1:8765/poll. Make sure RunBridge.bat is still open, or Delta blocks localhost.", COLOR.Error)
+        end
+        return
+    end
+
+    local code = resp.StatusCode or resp.Status or resp.status or resp.statusCode or 0
+    local body = resp.Body or resp.body or ""
+    if code ~= 200 then
+        if not bridgeWarned then
+            bridgeWarned = true
+            sendPanel(("⚠️ Bridge returned HTTP %s"):format(tostring(code)), COLOR.Error)
+        end
+        return
+    end
+
+    bridgeWarned = false
+    local ok2, data = pcall(function() return HttpService:JSONDecode(body) end)
+    if not ok2 or type(data) ~= "table" or type(data.commands) ~= "table" then return end
+
+    for _, cmd in ipairs(data.commands) do
+        task.spawn(function() handleCommand(cmd) end)
+    end
 end
 
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == Enum.KeyCode.End then
         stopRequested = true
-        warn("[STOP] End key pressed - stopping auto-buy.")
+        warn("[STOP] End key pressed.")
     end
 end)
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 task.wait(2)
 fetchShopState()
-startDiscordController()
+sendPanel("Delta script loaded. Send `!ping` in Discord controls channel.", COLOR.Info)
+
+task.spawn(function()
+    while true do
+        pcall(pollBridgeOnce)
+        task.wait(CONFIG.POLL_INTERVAL)
+    end
+end)
