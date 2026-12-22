@@ -1,250 +1,81 @@
---[[
-	Position Reader (Exploit Version)
-	- Click "Get" to capture your current position
-	- Click "Copy" (or click the text box) to copy the Vector3
-	- Drag the top-left area of the panel to move it around
-	- Auto-copies to clipboard if the executor supports setclipboard
-]]
-
-local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
-local UserInputService = game:GetService("UserInputService")
-
--- Clean up any previous instance
-local guiParent = LocalPlayer:WaitForChild("PlayerGui")
-local existing = guiParent:FindFirstChild("PositionReader")
-if existing then existing:Destroy() end
-
+-- Paste into a LocalScript in StarterPlayer > StarterPlayerScripts. Test with F5.
+local player = game:GetService("Players").LocalPlayer
+assert(player, "GetPosition needs a LocalScript and a player. Test with F5.")
+local playerGui = player:WaitForChild("PlayerGui")
 local gui = Instance.new("ScreenGui")
-gui.Name = "PositionReader"
+gui.Name = "GetPosition"
+gui.DisplayOrder = 100
 gui.ResetOnSpawn = false
-gui.AutoLocalize = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
-local function roundCorners(parent, radius)
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, radius)
-	corner.Parent = parent
-end
+gui.Parent = playerGui
 
 local panel = Instance.new("Frame")
 panel.Name = "Panel"
-panel.AnchorPoint = Vector2.new(0, 0.5)
-panel.Position = UDim2.new(0, 12, 0.5, 0)
-panel.Size = UDim2.fromOffset(320, 170)
+panel.Size = UDim2.new(0.94, 0, 0, 112)
+panel.AnchorPoint = Vector2.new(0.5, 0)
+panel.Position = UDim2.new(0.5, 0, 0, 14)
 panel.BackgroundColor3 = Color3.fromRGB(22, 28, 40)
-panel.BorderSizePixel = 0
-panel.Active = true
 panel.Parent = gui
-roundCorners(panel, 14)
-
-local white = Color3.fromRGB(242, 246, 255)
-local muted = Color3.fromRGB(172, 187, 209)
-local mint = Color3.fromRGB(100, 235, 193)
-
-local function label(name, text, size, color, position, bounds)
-	local item = Instance.new("TextLabel")
-	item.Name = name
-	item.BackgroundTransparency = 1
-	item.Font = Enum.Font.GothamMedium
-	item.TextSize = size
-	item.TextColor3 = color
-	item.TextXAlignment = Enum.TextXAlignment.Left
-	item.Text = text
-	item.Position = position
-	item.Size = bounds
-	item.Parent = panel
-	return item
-end
-
-local title = label("Title", "Position", 19, white, UDim2.fromOffset(16, 9), UDim2.new(1, -116, 0, 24))
-title.Font = Enum.Font.GothamBold
-local status = label("Status", "Press Get to capture", 13, muted, UDim2.fromOffset(16, 33), UDim2.new(1, -116, 0, 18))
+local limit = Instance.new("UISizeConstraint")
+limit.MaxSize = Vector2.new(360, 112)
+limit.Parent = panel
 
 local get = Instance.new("TextButton")
 get.Name = "Get"
-get.Text = "Get"
-get.Font = Enum.Font.GothamBold
-get.TextSize = 16
-get.BackgroundColor3 = mint
-get.TextColor3 = Color3.fromRGB(9, 38, 36)
+get.Size = UDim2.fromOffset(78, 40)
 get.Position = UDim2.new(1, -90, 0, 10)
-get.Size = UDim2.fromOffset(78, 42)
+get.Text = "Get"
+get.TextSize = 18
+get.TextColor3 = Color3.fromRGB(10, 35, 36)
+get.BackgroundColor3 = Color3.fromRGB(100, 235, 193)
 get.Parent = panel
-roundCorners(get, 10)
 
-local values = {}
-local colors = {Color3.fromRGB(255, 148, 144), mint, Color3.fromRGB(132, 189, 255)}
-for i, axis in ipairs({"X", "Y", "Z"}) do
-	local x = (i - 1) / 3
-	label(axis, axis, 13, colors[i], UDim2.new(x, 16, 0, 60), UDim2.fromOffset(16, 32))
-	local value = label(axis .. "Value", "--", 16, white, UDim2.new(x, 32, 0, 60), UDim2.new(1/3, -38, 0, 32))
-	value.TextScaled = true
-	local cap = Instance.new("UITextSizeConstraint")
-	cap.MaxTextSize = 16
-	cap.Parent = value
-	values[i] = value
-end
+local info = Instance.new("TextLabel")
+info.Name = "Info"
+info.Size = UDim2.new(1, -112, 0, 40)
+info.Position = UDim2.fromOffset(12, 10)
+info.BackgroundTransparency = 1
+info.TextColor3 = Color3.fromRGB(245, 248, 255)
+info.Text = "Position  /  X, Y, Z"
+info.TextSize = 17
+info.Parent = panel
 
-local result = Instance.new("TextBox")
-result.Name = "Vector"
-result.Size = UDim2.new(1, -24, 0, 40)
-result.Position = UDim2.fromOffset(12, 101)
-result.BackgroundColor3 = Color3.fromRGB(11, 16, 26)
-result.TextColor3 = white
-result.Font = Enum.Font.Code
-result.TextSize = 14
-result.Text = ""
-result.PlaceholderText = "Vector3.new(x, y, z)"
-result.PlaceholderColor3 = muted
-result.ClearTextOnFocus = false
-result.Parent = panel
-roundCorners(result, 8)
+local box = Instance.new("TextBox")
+box.Name = "Coordinates"
+box.Size = UDim2.new(1, -24, 0, 40)
+box.Position = UDim2.fromOffset(12, 60)
+box.Text = "Press Get for coordinates"
+box.ClearTextOnFocus = false
+box.TextSize = 15
+box.TextColor3 = Color3.fromRGB(241, 246, 255)
+box.BackgroundColor3 = Color3.fromRGB(10, 15, 25)
+box.Parent = panel
 
--- Copy button
-local copy = Instance.new("TextButton")
-copy.Name = "Copy"
-copy.Text = "Copy"
-copy.Font = Enum.Font.GothamBold
-copy.TextSize = 13
-copy.BackgroundColor3 = Color3.fromRGB(40, 52, 74)
-copy.TextColor3 = white
-copy.Position = UDim2.new(1, -90, 0, 60)
-copy.Size = UDim2.fromOffset(78, 30)
-copy.Parent = panel
-roundCorners(copy, 8)
-
--- Drag handle covering the header area (left of the Get button)
-local dragHandle = Instance.new("Frame")
-dragHandle.Name = "DragHandle"
-dragHandle.BackgroundTransparency = 1
-dragHandle.Size = UDim2.new(1, -100, 0, 56)
-dragHandle.Position = UDim2.fromOffset(0, 0)
-dragHandle.Active = true
-dragHandle.ZIndex = 10
-dragHandle.Parent = panel
-
-local dragging = false
-local dragStart, startPos
-dragHandle.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = true
-		dragStart = input.Position
-		startPos = panel.Position
-	end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-		or input.UserInputType == Enum.UserInputType.Touch) then
-		local delta = input.Position - dragStart
-		panel.Position = UDim2.new(
-			startPos.X.Scale, startPos.X.Offset + delta.X,
-			startPos.Y.Scale, startPos.Y.Offset + delta.Y
-		)
-	end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = false
-	end
-end)
-
--- Select the code for copying. Discard accidental edits when focus leaves.
-local snapshot = ""
-local captures = 0
-local lastYawDeg = 0
-
-result.Focused:Connect(function()
-	task.defer(function()
-		if result:IsFocused() and snapshot ~= "" then
-			result.CursorPosition = #snapshot + 1
-			result.SelectionStart = 1
-		end
-	end)
-end)
-
-result.FocusLost:Connect(function()
-	result.Text = snapshot
-end)
-
-local function clipCopy(text)
-	if type(setclipboard) == "function" then
-		pcall(setclipboard, text)
-		return true
-	elseif type(toclipboard) == "function" then
-		pcall(toclipboard, text)
-		return true
-	end
-	return false
-end
-
-local function refreshStatus()
-	status.Text = string.format("Yaw %.1f°   /   #%d", lastYawDeg, captures)
-end
-
-copy.Activated:Connect(function()
-	if snapshot == "" then
-		status.Text = "Nothing to copy yet"
-		return
-	end
-	if clipCopy(snapshot) then
-		status.Text = "Copied!"
-		task.delay(1.2, refreshStatus)
-	else
-		-- Fallback: focus the textbox and select all so Ctrl+C works
-		result:CaptureFocus()
-		task.defer(function()
-			result.CursorPosition = #snapshot + 1
-			result.SelectionStart = 1
-		end)
-		status.Text = "Press Ctrl+C to copy"
-	end
+local snapshot = box.Text
+box.FocusLost:Connect(function()
+	box.Text = snapshot
 end)
 
 get.Activated:Connect(function()
-	-- Look up the current character every time, including after a respawn.
-	local character = LocalPlayer.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root or not root:IsA("BasePart") then
-		status.Text = "Spawning... try again"
+	local character = player.Character
+	if not character or not character.Parent or not character:FindFirstChildWhichIsA("BasePart", true) then
+		info.Text = "Spawning... try again"
 		return
 	end
-
-	local cf = root.CFrame
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local cf = if root and root:IsA("BasePart") then root.CFrame else character:GetPivot()
 	local p = cf.Position
-	local coordinates = {}
-	for i, number in ipairs({p.X, p.Y, p.Z}) do
-		coordinates[i] = string.format("%.2f", number)
-		values[i].Text = coordinates[i]
-	end
-	snapshot = "Vector3.new(" .. table.concat(coordinates, ", ") .. ")"
-	result.Text = snapshot
-	result.TextSize = math.clamp(
-		math.floor((result.AbsoluteSize.X - 12) * 1.8 / #snapshot), 10, 14
-	)
+	snapshot = string.format("Vector3.new(%.2f, %.2f, %.2f)", p.X, p.Y, p.Z)
+	box.Text = snapshot
 	local _, yaw = cf:ToOrientation()
-	lastYawDeg = math.deg(yaw)
-	captures += 1
-
-	-- Auto-copy to clipboard if the executor supports it
-	if clipCopy(snapshot) then
-		status.Text = string.format("Copied! Yaw %.1f°   /   #%d", lastYawDeg, captures)
-		task.delay(1.2, refreshStatus)
-	else
-		refreshStatus()
-	end
-
-	-- Print a reusable full transform as well as the position.
-	local components = {}
-	for i, number in ipairs({cf:GetComponents()}) do
-		components[i] = string.format("%.9g", number)
-	end
+	info.Text = string.format("X, Y, Z   /   Yaw %.1f°", math.deg(yaw))
 	print(snapshot)
-	print("CFrame.new(" .. table.concat(components, ", ") .. ")")
+	print("CFrame.new(" .. tostring(cf) .. ")")
 end)
+print("[GetPosition] UI ready")
 
-gui.Parent = guiParent
+for _, item in ipairs({panel, get, box}) do
+	Instance.new("UICorner", item)
+end
+get.Font = Enum.Font.BuilderSansBold
+info.Font = Enum.Font.BuilderSansMedium
+box.Font = Enum.Font.Code
