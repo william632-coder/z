@@ -16,7 +16,7 @@ if not lp then return end
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584774101728362544/efnUAyVf8ODR-ZO-TSiHmiEepEqk0mynXOqRXxwWqgZNsOVjYxjubQmPj2tXtkyL9n_A"
 
 -- ⚠️ PASTE YOUR NEW BOT TOKEN HERE (from Developer Portal -> Bot -> Reset Token)
-local BOT_TOKEN  = "PASTE_NEW_BOT_TOKEN_HERE"
+local BOT_TOKEN  = "MTU4NDc3OTI3ODc2MjExNTI1NA.GY0CFx.RiYR_gaZNM3c66cEapM166L_N53tRIUVP4wL2E"
 local CHANNEL_ID = "1584780195552960653"
 
 local function trim(s)
